@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>우주의 호프 올다발 · Cosmic Hopf Fibration (three.js)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #eee;
+               font-family: "HCR Batang", "Batang", "Noto Serif KR", serif; }
+  canvas { display: block; }
+  #hud { position: fixed; top: 0; left: 0; right: 0; text-align: center; pointer-events: none;
+         padding-top: 2.2vh; text-shadow: 0 0 12px #000, 0 0 4px #000; }
+  #title { font-family: "Cambria", "Palatino Linotype", "Times New Roman", serif;
+           font-size: clamp(28px, 4.6vw, 64px); letter-spacing: .02em; line-height: 1.05; }
+  #subtitle { font-size: clamp(13px, 1.4vw, 19px); color: #aab; margin: .35em 0 .9em; }
+  .eq { font-size: clamp(13px, 1.35vw, 21px); margin: .35em 0; color: #f4f4f4; }
+  .katex { font-size: 1.06em; }
+  #lk { position: fixed; right: 16px; bottom: 40px; text-align: right; font-size: 15px; color: #ccd;
+        text-shadow: 0 0 6px #000; line-height: 1.7; }
+  #lk .v { font-family: Consolas, monospace; font-size: 22px; color: #fff; }
+  #lk .a { color: #ffcc66; } #lk .b { color: #66ddff; }
+  #note { position: fixed; left: 16px; bottom: 14px; max-width: 470px; font-size: 13.5px;
+          line-height: 1.6; color: #9aa; text-shadow: 0 0 6px #000; }
+  #note b { color: #dde; font-weight: normal; }
+  #credit { position: fixed; right: 16px; bottom: 12px; font-size: 12px; color: #667; }
+  .hidden { display: none !important; }
+  .lil-gui { --font-family: "Malgun Gothic", sans-serif; --font-size: 12.5px; --width: 280px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hud">
+  <div id="title">Cosmic Hopf Fibration</div>
+  <div id="subtitle">우주의 호프 올다발 — 3차원 구면 S³ 를 원(S¹)들로 빈틈없이 채우고, 그 원들을 ℝ³ 로 입체사영</div>
+  <div id="eqs"></div>
+</div>
+<div id="lk"></div>
+<div id="note"></div>
+<div id="credit">수식 출처: “Cosmic Hopf Fibration” (Parth Hirpara) · 호프 사상 h : S³ → S² (H. Hopf, 1931)</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import GUI from 'three/addons/libs/lil-gui.module.min.js';
+
+// ───────────────────────── 무대 ─────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.setClearColor(0x000000, 1);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.01, 300);
+camera.position.set(5.4, 3.0, 6.4);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.autoRotateSpeed = 0.5;
+const world = new THREE.Group();          // 그림 전체를 아래로 내려 수식과 겹치지 않게
+scene.add(world);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.45, 0.45, 0.0);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// ───────────────────────── 설정 ─────────────────────────
+const P = {
+  토러스수: 6,
+  올개수: 12,
+  올점수: 150,
+  먼지: 4000,
+  시간속도: 1.0,
+  흐름: 0.25,
+  회전4D: false,
+  회전속도: 0.15,
+  크기: 1.0,
+  점크기: 1.0,
+  밝기: 0.85,
+  반짝임: 0.45,
+  글로우: 0.45,
+  자동카메라: true,
+  두올표시: true,
+  ηA: 0.55, δA: 0.0,
+  ηB: 0.85, δB: 2.2,
+};
+
+// 호프 올 위의 점 → ℝ³ (셰이더와 똑같은 식을 CPU 에도 둔다: 꼬임수 계산용)
+//   z1 = cos η · e^{i(ξ1 + t)},  z2 = sin η · e^{i(ξ2 + ¾t)}
+//   x = (Re z1, Im z1, Re z2) / (1 − Im z2)
+function hopfPoint(eta, xi1, xi2, t, gam, S, out) {
+  const a = xi1 + t, b = xi2 + 0.75 * t;
+  let x = Math.cos(eta) * Math.cos(a), y = Math.cos(eta) * Math.sin(a);
+  let z = Math.sin(eta) * Math.cos(b), w = Math.sin(eta) * Math.sin(b);
+  const c = Math.cos(gam), s = Math.sin(gam);                // (Im z1, Im z2) 평면 4차원 회전
+  const y2 = c * y - s * w, w2 = s * y + c * w;
+  const k = S / Math.max(1 - w2, 1e-3);
+  out.set(x * k, y2 * k, z * k);
+  return out;
+}
+
+// ───────────────────────── 점 셰이더 ─────────────────────────
+const mat = new THREE.ShaderMaterial({
+  uniforms: {
+    uT: { value: 0 }, uTime: { value: 0 }, uGam: { value: 0 }, uS: { value: 1 }, uFlow: { value: 0 },
+    uSize: { value: 1 }, uBright: { value: 1 }, uTwinkle: { value: 0.45 }, uPR: { value: renderer.getPixelRatio() },
+  },
+  vertexShader: /* glsl */`
+    attribute vec4 aF;      // η, ξ1, ξ2, kind(0: 올, 1: 먼지)
+    attribute float aPh;
+    uniform float uT, uTime, uGam, uS, uFlow, uSize, uBright, uTwinkle, uPR;
+    varying float vA;
+    void main() {
+      float eta = aF.x, kind = aF.w;
+      float flow = kind < 0.5 ? uFlow * uTime : 0.0;      // 올 위의 점은 원을 따라 흐른다
+      float a = aF.y + flow + uT, b = aF.z + flow + 0.75 * uT;
+      vec4 q = vec4(cos(eta) * cos(a), cos(eta) * sin(a), sin(eta) * cos(b), sin(eta) * sin(b));
+      float c = cos(uGam), s = sin(uGam);
+      float y2 = c * q.y - s * q.w, w2 = s * q.y + c * q.w;
+      vec3 pos = vec3(q.x, y2, q.z) * (uS / max(1.0 - w2, 1e-3));
+
+      vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+      gl_Position = projectionMatrix * mv;
+      float r = length(pos) / uS;
+      gl_PointSize = (kind < 0.5 ? 3.6 : 1.5) * uSize * uPR * (7.0 / -mv.z);
+      float tw = 1.0 - uTwinkle + uTwinkle * (0.5 + 0.5 * sin(uTime * 2.1 + aPh * 6.2832));
+      float far = 1.0 - smoothstep(kind < 0.5 ? 5.0 : 2.0, kind < 0.5 ? 10.0 : 5.0, r);           // 무한대로 달아나는 부분은 흐리게
+      vA = (kind < 0.5 ? 1.0 : 0.14) * tw * far * uBright;
+    }`,
+  fragmentShader: /* glsl */`
+    varying float vA;
+    void main() {
+      vec2 p = gl_PointCoord * 2.0 - 1.0;
+      float r2 = dot(p, p);
+      if (r2 > 1.0) discard;
+      gl_FragColor = vec4(vec3(exp(-r2 * 3.2) * vA), 1.0);
+    }`,
+  transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+});
+
+let cloud = null;
+function build() {
+  if (cloud) { world.remove(cloud); cloud.geometry.dispose(); }
+  const T = P.토러스수, M = P.올개수, N = P.올점수, D = P.먼지;
+  const total = T * M * N + D;
+  const F = new Float32Array(total * 4), ph = new Float32Array(total);
+  let o = 0;
+  // 올: 밑공간 S² 의 위도 η 마다 경도 δ 를 M 등분 → 같은 η 의 올들이 하나의 토러스를 이룬다
+  for (let i = 0; i < T; i++) {
+    const eta = 0.12 + (Math.PI / 2 - 0.30) * (i + 0.5) / T;
+    for (let j = 0; j < M; j++) {
+      const delta = 2 * Math.PI * j / M + i * 0.37;
+      for (let k = 0; k < N; k++) {
+        if (Math.random() < 0.08) continue;          // 점선의 끊김
+        const phi = 2 * Math.PI * (k + 0.25 * Math.random()) / N;
+        F.set([eta, phi, phi + delta, 0], o * 4); ph[o++] = Math.random();
+      }
+    }
+  }
+  // 먼지: S³ 위의 균등 분포 (|z1|² 이 [0,1] 균등) — 가운데 빛나는 성운
+  for (let i = 0; i < D; i++) {
+    const eta = Math.acos(Math.sqrt(Math.random()));
+    F.set([eta, 2 * Math.PI * Math.random(), 2 * Math.PI * Math.random(), 1], o * 4); ph[o++] = Math.random();
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('aF', new THREE.BufferAttribute(F.subarray(0, o * 4), 4));
+  g.setAttribute('aPh', new THREE.BufferAttribute(ph.subarray(0, o), 1));
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o * 3), 3));
+  cloud = new THREE.Points(g, mat);
+  cloud.frustumCulled = false;
+  world.add(cloud);
+}
+
+// ───────────────────────── 두 올 강조 + 가우스 꼬임수 ─────────────────────────
+const FN = 240;
+function makeFiberLine(color) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FN * 3), 3));
+  const line = new THREE.LineLoop(g, new THREE.LineBasicMaterial({
+    color, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthTest: false }));
+  line.frustumCulled = false;
+  world.add(line);
+  return line;
+}
+const lineA = makeFiberLine(0xffcc66), lineB = makeFiberLine(0x66ddff);
+const tmp = new THREE.Vector3();
+function fiberInto(line, eta, delta, t, gam, S) {
+  const arr = line.geometry.attributes.position.array;
+  for (let k = 0; k < FN; k++) {
+    const phi = 2 * Math.PI * k / FN;
+    hopfPoint(eta, phi, phi + delta, t, gam, S, tmp);
+    arr[k * 3] = tmp.x; arr[k * 3 + 1] = tmp.y; arr[k * 3 + 2] = tmp.z;
+  }
+  line.geometry.attributes.position.needsUpdate = true;
+  return arr;
+}
+// Lk = (1/4π) ∮∮ (r_i − r_j)·(dr_i × dr_j) / |r_i − r_j|³   (중점 규칙)
+function gaussLink(A, B) {
+  const n = FN, mA = [], dA = [], mB = [], dB = [];
+  for (let k = 0; k < n; k++) {
+    const k2 = (k + 1) % n;
+    for (const [src, m, d] of [[A, mA, dA], [B, mB, dB]]) {
+      m.push([(src[k*3] + src[k2*3]) / 2, (src[k*3+1] + src[k2*3+1]) / 2, (src[k*3+2] + src[k2*3+2]) / 2]);
+      d.push([src[k2*3] - src[k*3], src[k2*3+1] - src[k*3+1], src[k2*3+2] - src[k*3+2]]);
+    }
+  }
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const [ax, ay, az] = mA[i], [ux, uy, uz] = dA[i];
+    for (let j = 0; j < n; j++) {
+      const rx = ax - mB[j][0], ry = ay - mB[j][1], rz = az - mB[j][2];
+      const [vx, vy, vz] = dB[j];
+      const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+      const r2 = rx * rx + ry * ry + rz * rz;
+      sum += (rx * cx + ry * cy + rz * cz) / (r2 * Math.sqrt(r2));
+    }
+  }
+  return sum / (4 * Math.PI);
+}
+
+// ───────────────────────── 수식 ─────────────────────────
+const EQS = [
+  String.raw`S^3\subset\mathbb{C}^2:\ |z_1|^2+|z_2|^2=1,\qquad S^1\hookrightarrow S^3\longrightarrow S^2`,
+  String.raw`z_1=\cos\eta\cdot e^{\,i(\xi_1+t)},\qquad z_2=\sin\eta\cdot e^{\,i(\xi_2+\frac34 t)}`,
+  String.raw`\mathbf{x}=\frac{1}{1-\operatorname{Im}(z_2)}\cdot\bigl(\operatorname{Re}(z_1),\ \operatorname{Im}(z_1),\ \operatorname{Re}(z_2)\bigr)\in\mathbb{R}^3`,
+  String.raw`\operatorname{Lk}(\gamma_i,\gamma_j)=\frac{1}{4\pi}\oint\!\!\oint\frac{\mathbf{r}_i-\mathbf{r}_j}{|\mathbf{r}_i-\mathbf{r}_j|^3}\cdot\bigl(d\mathbf{r}_i\times d\mathbf{r}_j\bigr)=1`,
+];
+const box = document.getElementById('eqs');
+for (const s of EQS) { const d = document.createElement('div'); d.className = 'eq'; katex.render(s, d, { throwOnError: false }); box.appendChild(d); }
+document.getElementById('note').innerHTML = `
+  3차원 구면 <b>S³</b> 의 점 (z₁, z₂) 에서 위상 ξ₁, ξ₂ 를 함께 돌리면 원이 하나 생깁니다. 이 원이 <b>올(fiber)</b>이고,
+  올 하나하나는 2차원 구면 <b>S²</b> 의 한 점(위도 η, 경도 δ = ξ₂ − ξ₁)에 대응합니다.
+  같은 위도의 올들은 토러스를 이루고, 토러스들은 겹겹이 포개집니다.
+  어느 두 올도 만나지 않지만 반드시 <b>한 번 얽혀</b> 있습니다 — 오른쪽 아래 꼬임수(가우스 적분)가 그 증거입니다.
+  t 가 흐르면 두 위상이 다른 속도(1 : ¾)로 돌아 올들이 밑공간 위를 미끄러집니다.
+  <br>마우스: 회전 · 휠: 확대 · <b>H</b>: 글자/패널 숨기기`;
+
+// ───────────────────────── 패널 ─────────────────────────
+const gui = new GUI({ title: '호프 올다발' });
+const f1 = gui.addFolder('올다발');
+f1.add(P, '토러스수', 1, 14, 1).name('토러스(위도 η) 개수').onFinishChange(build);
+f1.add(P, '올개수', 4, 60, 1).name('토러스당 올 개수').onFinishChange(build);
+f1.add(P, '올점수', 20, 240, 1).name('올 하나의 점 수').onFinishChange(build);
+f1.add(P, '먼지', 0, 80000, 1000).name('S³ 먼지 점').onFinishChange(build);
+f1.add(P, '시간속도', 0, 3, 0.05).name('시간 t 속도');
+f1.add(P, '흐름', 0, 2, 0.01).name('올 위 점 흐름');
+f1.add(P, '회전4D').name('4차원 회전 (Im z₁–Im z₂)');
+f1.add(P, '회전속도', 0, 1, 0.01).name('4D 회전 속도');
+const f2 = gui.addFolder('두 올의 꼬임수');
+f2.add(P, '두올표시').name('두 올 강조');
+f2.add(P, 'ηA', 0.05, 1.5, 0.01).name('η (금색 올)');
+f2.add(P, 'δA', 0, 2 * Math.PI, 0.01).name('δ (금색 올)');
+f2.add(P, 'ηB', 0.05, 1.5, 0.01).name('η (하늘색 올)');
+f2.add(P, 'δB', 0, 2 * Math.PI, 0.01).name('δ (하늘색 올)');
+const f3 = gui.addFolder('보기');
+f3.add(P, '크기', 0.4, 2, 0.01).name('그림 크기');
+f3.add(P, '점크기', 0.3, 3, 0.05).name('점 크기');
+f3.add(P, '밝기', 0.2, 2.5, 0.05).name('밝기');
+f3.add(P, '반짝임', 0, 1, 0.01).name('반짝임');
+f3.add(P, '글로우', 0, 1.5, 0.01).name('글로우').onChange(v => bloom.strength = v);
+f3.add(P, '자동카메라').name('카메라 자동 회전');
+f3.add({ f: () => saveShot(3840, 2160) }, 'f').name('4K PNG 저장');
+
+build();
+
+// ───────────────────────── 4K 저장 ─────────────────────────
+function saveShot(w, h) {
+  const oldPR = renderer.getPixelRatio(), oldW = innerWidth, oldH = innerHeight;
+  renderer.setPixelRatio(1);
+  renderer.setSize(w, h, false); composer.setSize(w, h);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  mat.uniforms.uPR.value = h / oldH;
+  composer.render();
+  const a = document.createElement('a');
+  a.download = 'cosmic-hopf-fibration-4k.png';
+  a.href = renderer.domElement.toDataURL('image/png');
+  a.click();
+  renderer.setPixelRatio(oldPR);
+  renderer.setSize(oldW, oldH); composer.setSize(oldW, oldH);
+  camera.aspect = oldW / oldH; camera.updateProjectionMatrix();
+  mat.uniforms.uPR.value = oldPR;
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+});
+addEventListener('keydown', e => {
+  if (e.key === 'h' || e.key === 'H') {
+    for (const id of ['hud', 'note', 'credit', 'lk']) document.getElementById(id).classList.toggle('hidden');
+    gui.domElement.classList.toggle('hidden');
+  }
+});
+
+// ───────────────────────── 루프 ─────────────────────────
+const clock = new THREE.Clock();
+let time = 0, t = 0, gam = 0, lkTimer = 0;
+const lkBox = document.getElementById('lk');
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  time += dt;
+  t += dt * 0.35 * P.시간속도;
+  if (P.회전4D) gam += dt * P.회전속도;
+  const S = 0.95 * P.크기;
+  const u = mat.uniforms;
+  u.uT.value = t; u.uTime.value = time; u.uGam.value = gam; u.uS.value = S; u.uFlow.value = P.흐름;
+  u.uSize.value = P.점크기; u.uBright.value = P.밝기; u.uTwinkle.value = P.반짝임;
+
+  lineA.visible = lineB.visible = P.두올표시;
+  lkBox.style.display = P.두올표시 ? '' : 'none';
+  if (P.두올표시) {
+    const A = fiberInto(lineA, P.ηA, P.δA, t, gam, S);
+    const B = fiberInto(lineB, P.ηB, P.δB, t, gam, S);
+    lkTimer -= dt;
+    if (lkTimer <= 0) {
+      lkTimer = 0.4;
+      const same = Math.abs(P.ηA - P.ηB) < 1e-3 && Math.abs(P.δA - P.δB) < 1e-3;
+      lkBox.innerHTML = same ? '두 올이 같은 올입니다' :
+        `<span class="a">금색 올</span> · <span class="b">하늘색 올</span> 의 가우스 꼬임수<br>
+         Lk ≈ <span class="v">${gaussLink(A, B).toFixed(4)}</span>`;
+    }
+  }
+  world.position.y = -0.8;
+  controls.autoRotate = P.자동카메라;
+  controls.update();
+  composer.render();
+  requestAnimationFrame(tick);
+}
+tick();
+</script>
+</body>
+</html>
